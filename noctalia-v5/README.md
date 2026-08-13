@@ -6,8 +6,8 @@ directory cannot run on v5 at all (see
 [issue #14](https://github.com/motor-dev/wallpaperCarousel/issues/14)), so this is a port,
 not a patch — nothing is shared between the two.
 
-Browse your wallpapers in a fullscreen carousel, navigate from the keyboard, press Enter to
-apply.
+Browse your wallpapers in a floating carousel band, navigate from the keyboard, press Enter
+to apply.
 
 ## Requirements
 
@@ -93,6 +93,12 @@ collections keep images in nested folders, where a flat scan would find nothing.
 `Apply to focused monitor only` targets just the monitor the carousel was opened on;
 otherwise the wallpaper is applied to every output, like Noctalia's own picker.
 
+The panel itself is a fixed 1800×780 band (clamped down automatically on smaller screens);
+`item_height` and `selected_scale` are capped in the manifest so no combination of settings
+can make a tile taller than the band. `visible_items` is exact, not a suggestion — the strip
+always renders that many tiles, and the panel is wide enough to fit the default 7 without
+letting any of them run past its edge.
+
 > **Note on focused-monitor detection.** On Noctalia 5.0.0-beta.7 the plugin API cannot
 > report which output has focus: `noctalia.focusedOutputName()` returns `nil`, and
 > `noctalia.outputs()` marks the *primary* output as `focused` even when the panel itself
@@ -108,7 +114,11 @@ positioning, so a few things could not be carried over:
 
 - **No 3D-skewed perspective.** The carousel is a centred filmstrip instead: the selected
   thumbnail is centred and enlarged, neighbours shrink and fade with distance.
-- **No overlay opacity setting.** The panel background is drawn by the host.
+- **No overlay opacity setting.** The panel background is drawn by the host; there is no
+  per-panel manifest key to make it translucent, only a shell-wide
+  `Settings → Appearance → Panels` transparency toggle that applies to every panel, not
+  just this one. The panel is a fixed-height floating band rather than a full-height
+  overlay so it visually reads as one even with an opaque background.
 - **No hold-to-expand.** Dropped for now; it is expressible via key press/release timing.
 
 Two things are better than in v4: thumbnails are generated once and cached on disk rather

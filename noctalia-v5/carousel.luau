@@ -1,12 +1,19 @@
 --!nonstrict
--- Wallpaper Carousel — fullscreen wallpaper picker for Noctalia v5.
+-- Wallpaper Carousel — floating wallpaper picker for Noctalia v5.
 --
--- The strip is a single ui.row whose leading spacer is animated: because every tile
--- width is computed here, we can work out the exact pixel offset that puts the
--- continuously-animated position `animPos` dead centre on screen. That gives real
--- horizontal sliding and exact centring at rest, including at the ends of the list,
--- which a justify="center" layout cannot do (ui.* has no transforms, no horizontal
--- scrolling and no absolute positioning).
+-- The strip is a single ui.row with justify="center": the host centres it using
+-- whatever width the panel actually has (its exact content area, after the
+-- host's own padding, isn't something a plugin can read - an earlier version of
+-- this file tried to guess it as a pixel constant, which centred correctly only
+-- when the guess happened to match). Out-of-range positions near the ends of a
+-- non-wrapping list render as an invisible placeholder the width of a real tile
+-- (see gapNode/tileNode below), so the row's total width - and so the position
+-- of the centred, selected tile within it - stays the same at the edges as in
+-- the middle of the list. Distances from the centre are continuous in the
+-- animated `animPos`, so tile sizes never jump even though which position
+-- occupies which slot only flips at the halfway point between two indices; as
+-- sizes shift, the host's centring keeps recentring the whole block, which is
+-- what produces the slide.
 
 local EXTENSIONS = {
   jpg = true, jpeg = true, png = true, webp = true,
@@ -21,6 +28,15 @@ local GAP = 16
 local REPEAT_DELAY_MS = 320
 local REPEAT_INTERVAL_MS = 55
 local NEIGHBOUR_DIM = 0.55 -- opacity of the furthest tile; the centre one is opaque
+
+-- Panel height is host-owned and fixed at open time (see plugin.toml) - there is
+-- no API to read back how much of it the host's own padding actually leaves for
+-- our content, so HOST_INSET_MARGIN below is a deliberately generous guess:
+-- better to shrink tiles a bit more than needed than to have them clipped.
+local PANEL_HEIGHT = 780
+local HOST_INSET_MARGIN = 56
+local SEARCH_ROW_HEIGHT = 40 -- approximate height of a default-size ui.input
+local SEARCH_ROW_GAP = 6
 
 -- ── Settings ────────────────────────────────────────────────────────────────
 
@@ -72,7 +88,6 @@ local selected = 1 -- 1-based index into `view`
 local animPos = 1.0 -- continuous animated position, converges on `selected`
 
 local outputName = ""
-local screenWidth = 1920
 
 local searchOpen = false
 local searchText = ""
@@ -128,33 +143,27 @@ local function outputByName(name: string?)
 end
 
 -- Best guess available synchronously, used until the compositor answers.
-local function detectOutput()
-  local outputs = noctalia.outputs() or {}
+local function detectOutput(): string
   local named = outputByName(noctalia.focusedOutputName())
-  if named ~= nil then return named.name, named.width end
-  for _, output in ipairs(outputs) do
-    if output.focused then return output.name, output.width end
+  if named ~= nil then return named.name end
+  for _, output in ipairs(noctalia.outputs() or {}) do
+    if output.focused then return output.name end
   end
-  local first = outputs[1]
-  if first ~= nil then return first.name, first.width end
-  return "", 1920
+  local first = (noctalia.outputs() or {})[1]
+  return first ~= nil and first.name or ""
 end
 
 -- On Noctalia 5.0.0-beta.7 neither route reports the output that actually has focus:
 -- focusedOutputName() returns nil, and outputs() marks the primary as `focused` even
 -- when the panel itself opened on the other monitor. Verified with a two-monitor
 -- diagnostic. The panel does follow the focused output, so ask the compositor, which
--- is the only source that agrees with where the panel appeared.
+-- is the only source that agrees with where the panel appeared. Only the output's
+-- name matters here (for per-monitor apply) - the panel's own size is fixed in the
+-- manifest and does not depend on the output's resolution.
 local function detectFocusedOutput(done: () -> ())
   local function adopt(name: string?)
     local output = outputByName(name)
-    if output ~= nil then
-      outputName = output.name
-      if output.width ~= screenWidth then
-        screenWidth = output.width
-        render()
-      end
-    end
+    if output ~= nil then outputName = output.name end
     done()
   end
 
@@ -343,20 +352,12 @@ local function opacityAt(distance: number): number
   return 1 - (1 - NEIGHBOUR_DIM) * t
 end
 
--- How many tiles fit on each side of the centre before running past half the screen.
--- Makes `visible_items` an upper bound rather than something that can overflow.
+-- How many tiles sit on each side of the centre. Driven directly by the
+-- visible_items setting: the row is centred by the host (justify="center"),
+-- which clips symmetrically if the content is ever wider than the panel, so
+-- there is no need to pre-guess how much horizontal space is available.
 local function halfWindow(): number
-  local budget = screenWidth / 2 - (cfg.itemWidth * scaleAt(0)) / 2
-  local limit = math.floor((cfg.visibleItems - 1) / 2)
-  local used = 0
-  local count = 0
-  for d = 1, limit do
-    local width = cfg.itemWidth * scaleAt(d) + GAP
-    if used + width > budget then break end
-    used += width
-    count += 1
-  end
-  return math.max(1, count)
+  return math.max(1, math.floor((cfg.visibleItems - 1) / 2))
 end
 
 -- Map a virtual strip position to an index in `view`, honouring the navigation mode.
@@ -437,6 +438,29 @@ local function tileNode(item, index: number?, width: number, height: number, isS
   })
 end
 
+-- Approximate height of the filename label + its gap, reserved only when shown.
+local LABEL_RESERVE = 28
+
+-- How tall the strip is allowed to be right now: the fixed panel height, minus
+-- an assumed margin for the host's own content padding and the search row when
+-- it's open. Panel size can't change at runtime (it's fixed in the manifest),
+-- so when search borrows some of that height the strip must shrink to fit
+-- instead of overflowing the panel.
+local function stripHeightBudget(): number
+  local reserved = searchOpen and (SEARCH_ROW_HEIGHT + SEARCH_ROW_GAP) or 0
+  return math.max(60, PANEL_HEIGHT - HOST_INSET_MARGIN - reserved)
+end
+
+-- Uniform shrink applied to every tile so the tallest one (the centred, enlarged
+-- tile plus its label) always fits the current budget. Scaling width by the same
+-- factor keeps tiles from looking stretched or squashed.
+local function heightScale(): number
+  local worst = cfg.itemHeight * scaleAt(0) + (cfg.showFilename and LABEL_RESERVE or 0)
+  local budget = stripHeightBudget()
+  if worst <= budget then return 1 end
+  return budget / worst
+end
+
 local function stripNode()
   local count = #view
   if count == 0 then
@@ -453,107 +477,69 @@ local function stripNode()
     })
   end
 
+  -- Exactly visible_items are rendered - no extra buffer slot - so the count on
+  -- screen always matches the setting and the row's content width stays inside
+  -- the panel. A tile entering at the edge already renders at minimum size and
+  -- opacity (opacityAt clamps at the same distance), so it doesn't visibly pop.
   local half = halfWindow()
-  -- One extra slot each side so tiles grow in and out instead of popping.
-  local span = half + 1
+  local span = half
   local wrapping = cfg.mode == "wrap" and count > (span * 2 + 1)
   local centre = math.floor(animPos + 0.5)
+  local scale = heightScale()
 
-  local slots = {}
-  local x = 0
+  -- The row is centred by the host (justify="center" below), so all we need per
+  -- slot is its size - no absolute offset math. Distances are continuous in
+  -- `animPos` even though which position occupies which slot only changes at
+  -- the halfway point between two indices, so sizes never jump: the tile
+  -- leaving the centre and the one entering it cross paths smoothly, and the
+  -- host's centring keeps the whole block centred as its total width and
+  -- individual tile sizes shift, which is what actually produces the slide.
+  local children = {}
   for offset = -span, span do
     local position = centre + offset
     local distance = position - animPos
-    local width = cfg.itemWidth * scaleAt(distance)
-    local height = cfg.itemHeight * scaleAt(distance)
+    local width = cfg.itemWidth * scaleAt(distance) * scale
+    local height = cfg.itemHeight * scaleAt(distance) * scale
     local index = indexAt(position, wrapping)
-    table.insert(slots, {
-      position = position,
-      index = index,
-      item = index ~= nil and view[index] or nil,
-      width = width,
-      height = height,
-      x = x,
-      opacity = opacityAt(distance),
-    })
-    x += width + GAP
-  end
-
-  -- Pixel offset that lands the point at `animPos` exactly on the screen centre.
-  local function centreOfSlot(i: number): number
-    local slot = slots[i]
-    return slot.x + slot.width / 2
-  end
-
-  local base = math.floor(animPos)
-  local fraction = animPos - base
-  local lowIndex = base - (centre - span) + 1
-  local target
-  if slots[lowIndex] ~= nil and slots[lowIndex + 1] ~= nil then
-    target = centreOfSlot(lowIndex) + (centreOfSlot(lowIndex + 1) - centreOfSlot(lowIndex)) * fraction
-  elseif slots[lowIndex] ~= nil then
-    target = centreOfSlot(lowIndex)
-  else
-    target = centreOfSlot(span + 1)
-  end
-
-  local children = { gapNode(screenWidth / 2 - target) }
-  for _, slot in ipairs(slots) do
     table.insert(children, tileNode(
-      slot.item,
-      slot.index,
-      slot.width,
-      slot.height,
-      slot.index == selected and slot.item ~= nil,
-      slot.opacity
+      index ~= nil and view[index] or nil,
+      index,
+      width,
+      height,
+      index == selected and index ~= nil,
+      opacityAt(distance)
     ))
   end
 
-  return ui.row({ flexGrow = 1, align = "center", justify = "start", gap = 0 }, children)
+  return ui.row({ flexGrow = 1, align = "center", justify = "center", gap = GAP }, children)
 end
 
-local function headerNode()
-  local children = {}
-
-  if searchOpen then
-    table.insert(children, ui.input({
+-- ui.* has no z-stacking, so the search field can't literally sit on top of the
+-- thumbnails - it takes a thin row above them instead, present only while open,
+-- and the strip yields the height for it (see stripHeightBudget/heightScale).
+local function searchRowNode()
+  if not searchOpen then return nil end
+  return ui.row({ justify = "center" }, {
+    ui.input({
       key = "search",
       value = searchText,
       placeholder = noctalia.tr("search_placeholder"),
       focus = true,
-      flexGrow = 1,
+      width = 360,
       onChange = "onSearch",
       onSubmit = "onApply",
-    }))
-  else
-    table.insert(children, ui.label({
-      text = noctalia.tr("title"),
-      fontSize = 18,
-      fontWeight = "bold",
-      flexGrow = 1,
-    }))
-  end
-
-  if #view > 0 then
-    table.insert(children, ui.label({
-      text = noctalia.tr("counter", { index = selected, total = #view }),
-      color = "on_surface_variant",
-    }))
-  end
-
-  return ui.row({ align = "center", gap = 12 }, children)
+    }),
+  })
 end
 
 render = function()
-  panel.render(ui.column({ flexGrow = 1, gap = 12, align = "stretch" }, {
-    headerNode(),
-    stripNode(),
-    ui.label({
-      text = noctalia.tr("hint"),
-      color = "on_surface_variant",
-      textAlign = "center",
-    }),
-  }))
+  local children = {}
+  local search = searchRowNode()
+  if search ~= nil then table.insert(children, search) end
+  table.insert(children, stripNode())
+  -- The only two possible children are the search row and the strip, so this
+  -- gap is purely the space between them - kept tight on purpose.
+  panel.render(ui.column({ flexGrow = 1, gap = SEARCH_ROW_GAP, align = "stretch" }, children))
 end
 
 -- ── Thumbnail scheduling ────────────────────────────────────────────────────
@@ -682,7 +668,7 @@ end
 
 function onOpen(_context)
   loadConfig()
-  outputName, screenWidth = detectOutput()
+  outputName = detectOutput()
   magickAvailable = noctalia.commandExists("magick")
 
   local dataDir = noctalia.pluginDataDir()

@@ -6,7 +6,7 @@ author      = "yngwe"
 license     = "MIT"
 icon        = "photo"
 tags        = ["Theming", "Wallpaper"]
-description = "Browse and pick wallpapers from a fullscreen carousel overlay."
+description = "Browse and pick wallpapers from a floating carousel overlay."
 
 # ── Wallpaper source ─────────────────────────────────────────────────────────
 
@@ -53,9 +53,9 @@ key = "visible_items"
 type = "int"
 label_key = "settings.visible_items.label"
 description_key = "settings.visible_items.description"
-default = 9
+default = 7
 min = 3
-max = 21
+max = 15
 
 [[setting]]
 key = "animate"
@@ -90,9 +90,9 @@ key = "item_height"
 type = "int"
 label_key = "settings.item_height.label"
 description_key = "settings.item_height.description"
-default = 420
+default = 260
 min = 100
-max = 1440
+max = 460
 
 [[setting]]
 key = "selected_scale"
@@ -101,7 +101,7 @@ label_key = "settings.selected_scale.label"
 description_key = "settings.selected_scale.description"
 default = 118
 min = 100
-max = 200
+max = 140
 
 [[setting]]
 key = "neighbor_falloff"
@@ -164,8 +164,16 @@ advanced = true
 [[panel]]
 id                       = "carousel"
 entry                    = "carousel.luau"
-width                    = "fill"
-height                   = "fill"
+# Panel size is host-owned and fixed at open time (no runtime resize). Height
+# must match the PANEL_HEIGHT constant in carousel.luau, which clamps tile
+# sizes to fit it (with a safety margin for the host's own content padding,
+# which isn't readable from a plugin) instead of trusting this number exactly.
+# Width has no equivalent constant: the strip is centred by the host itself
+# (ui.row justify="center"), so it degrades gracefully - centred but clipped
+# symmetrically - if it's ever too narrow for what visible_items asks for.
+# Comfortably fits visible_items=7 at the default item_width/selected_scale.
+width                    = 1800
+height                   = 780
 placement                = "floating"
 position                 = "center"
 keyboard_focus           = "exclusive"
