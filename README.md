@@ -22,6 +22,16 @@ Original wallpaper picker by [ilyamiro](https://github.com/ilyamiro/nixos-config
 Wallpaper collection in the screenshot/video from [Andreas Rocha](https://www.andreasrocha.com/).
 
 
+## Noctalia v5
+
+Noctalia v5 replaced QuickShell with a native C++ core and a Luau plugin runtime, so the QML
+plugin described below **cannot run on it** ([issue #14](../../issues/14)). A separate port
+lives in [`noctalia-v5/`](noctalia-v5/) — see [its README](noctalia-v5/README.md) for
+install and keybinds.
+
+The QML plugin documented in the rest of this file still covers DankMaterialShell and
+Noctalia v4.
+
 ## Install
 
 > **Note:** Your shell (Noctalia or DankMaterialShell) must be managing your wallpaper for this plugin to work. It does not work with external wallpaper engines (e.g. swww, swaybg, hyprpaper). Enable wallpaper management in DMS Settings → Wallpaper or Noctalia Settings → Wallpaper.

@@ -1,0 +1,188 @@
+id          = "yngwe/wallpaper-carousel"
+name        = "Wallpaper Carousel"
+version     = "1.0.0"
+plugin_api  = 18
+author      = "yngwe"
+license     = "MIT"
+icon        = "photo"
+tags        = ["Theming", "Wallpaper"]
+description = "Browse and pick wallpapers from a fullscreen carousel overlay."
+
+# ── Wallpaper source ─────────────────────────────────────────────────────────
+
+[[setting]]
+key = "wallpaper_directory"
+type = "folder"
+label_key = "settings.wallpaper_directory.label"
+description_key = "settings.wallpaper_directory.description"
+default = ""
+
+[[setting]]
+key = "recursive"
+type = "bool"
+label_key = "settings.recursive.label"
+description_key = "settings.recursive.description"
+default = true
+
+[[setting]]
+key = "per_output"
+type = "bool"
+label_key = "settings.per_output.label"
+description_key = "settings.per_output.description"
+default = false
+
+# ── Carousel behaviour ───────────────────────────────────────────────────────
+
+[[setting]]
+key = "carousel_mode"
+type = "select"
+label_key = "settings.carousel_mode.label"
+description_key = "settings.carousel_mode.description"
+default = "wrap"
+
+  [[setting.options]]
+  value = "standard"
+  label_key = "settings.carousel_mode.standard"
+
+  [[setting.options]]
+  value = "wrap"
+  label_key = "settings.carousel_mode.wrap"
+
+[[setting]]
+key = "visible_items"
+type = "int"
+label_key = "settings.visible_items.label"
+description_key = "settings.visible_items.description"
+default = 9
+min = 3
+max = 21
+
+[[setting]]
+key = "animate"
+type = "bool"
+label_key = "settings.animate.label"
+description_key = "settings.animate.description"
+default = true
+
+[[setting]]
+key = "animation_ms"
+type = "int"
+label_key = "settings.animation_ms.label"
+description_key = "settings.animation_ms.description"
+default = 220
+min = 80
+max = 600
+advanced = true
+
+# ── Appearance ───────────────────────────────────────────────────────────────
+
+[[setting]]
+key = "item_width"
+type = "int"
+label_key = "settings.item_width.label"
+description_key = "settings.item_width.description"
+default = 300
+min = 100
+max = 1000
+
+[[setting]]
+key = "item_height"
+type = "int"
+label_key = "settings.item_height.label"
+description_key = "settings.item_height.description"
+default = 420
+min = 100
+max = 1440
+
+[[setting]]
+key = "selected_scale"
+type = "int"
+label_key = "settings.selected_scale.label"
+description_key = "settings.selected_scale.description"
+default = 118
+min = 100
+max = 200
+
+[[setting]]
+key = "neighbor_falloff"
+type = "int"
+label_key = "settings.neighbor_falloff.label"
+description_key = "settings.neighbor_falloff.description"
+default = 78
+min = 40
+max = 100
+
+[[setting]]
+key = "corner_radius"
+type = "int"
+label_key = "settings.corner_radius.label"
+description_key = "settings.corner_radius.description"
+default = 12
+min = 0
+max = 60
+
+[[setting]]
+key = "border_width"
+type = "int"
+label_key = "settings.border_width.label"
+description_key = "settings.border_width.description"
+default = 3
+min = 0
+max = 20
+
+[[setting]]
+key = "show_filename"
+type = "bool"
+label_key = "settings.show_filename.label"
+description_key = "settings.show_filename.description"
+default = true
+
+# ── Thumbnails ───────────────────────────────────────────────────────────────
+
+[[setting]]
+key = "thumbnail_width"
+type = "int"
+label_key = "settings.thumbnail_width.label"
+description_key = "settings.thumbnail_width.description"
+default = 640
+min = 200
+max = 1600
+advanced = true
+
+[[setting]]
+key = "thumbnail_cache_mb"
+type = "int"
+label_key = "settings.thumbnail_cache_mb.label"
+description_key = "settings.thumbnail_cache_mb.description"
+default = 300
+min = 50
+max = 2000
+advanced = true
+
+# ── Entries ──────────────────────────────────────────────────────────────────
+
+[[panel]]
+id                       = "carousel"
+entry                    = "carousel.luau"
+width                    = "fill"
+height                   = "fill"
+placement                = "floating"
+position                 = "center"
+keyboard_focus           = "exclusive"
+dismiss_on_outside_click = true
+capture_keys = [
+  "Left", "Right", "h", "l",
+  "Home", "End", "KP_Home", "KP_End",
+  "Return", "KP_Enter", "ctrl+f",
+]
+
+[[widget]]
+id    = "toggle"
+entry = "widget.luau"
+
+  [[widget.setting]]
+  key = "glyph"
+  type = "glyph"
+  label_key = "settings.glyph.label"
+  description_key = "settings.glyph.description"
+  default = "photo"

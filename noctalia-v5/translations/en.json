@@ -1,0 +1,84 @@
+{
+  "title": "Wallpaper Carousel",
+  "empty": "No images found in the wallpaper directory.",
+  "no_match": "No file matches your search.",
+  "no_directory": "No wallpaper directory configured. Set one in Settings → Wallpaper, or override it in this plugin's settings.",
+  "missing_directory": "Directory not found: {dir}",
+  "scanning": "Scanning…",
+  "search_placeholder": "Filter by file name…",
+  "counter": "{index} / {total}",
+  "hint": "← →  browse    Enter  apply    Ctrl+F  search    Esc  close",
+  "applied": "Wallpaper applied",
+  "settings": {
+    "wallpaper_directory": {
+      "label": "Wallpaper directory",
+      "description": "Leave empty to follow the shell's own wallpaper directory."
+    },
+    "recursive": {
+      "label": "Scan subdirectories",
+      "description": "Include images found in nested folders (up to 4 levels deep)."
+    },
+    "per_output": {
+      "label": "Apply to focused monitor only",
+      "description": "When on, picking a wallpaper changes only the monitor the carousel was opened on."
+    },
+    "carousel_mode": {
+      "label": "Navigation mode",
+      "description": "How browsing behaves at the ends of the list.",
+      "standard": "Stop at the ends",
+      "wrap": "Wrap around"
+    },
+    "visible_items": {
+      "label": "Visible items",
+      "description": "How many thumbnails are on screen at once. Clamped to what fits your monitor."
+    },
+    "animate": {
+      "label": "Animate transitions",
+      "description": "Slide the strip when moving between wallpapers."
+    },
+    "animation_ms": {
+      "label": "Animation duration (ms)",
+      "description": "Time the strip takes to settle on the new selection."
+    },
+    "item_width": {
+      "label": "Thumbnail width",
+      "description": "Width in pixels of an unselected thumbnail."
+    },
+    "item_height": {
+      "label": "Thumbnail height",
+      "description": "Height in pixels of an unselected thumbnail."
+    },
+    "selected_scale": {
+      "label": "Selected size (%)",
+      "description": "How much larger the centred thumbnail is drawn."
+    },
+    "neighbor_falloff": {
+      "label": "Neighbour falloff (%)",
+      "description": "Higher values keep neighbouring thumbnails closer to full size."
+    },
+    "corner_radius": {
+      "label": "Corner radius",
+      "description": "Rounding applied to thumbnails."
+    },
+    "border_width": {
+      "label": "Selection border width",
+      "description": "Thickness of the accent border around the selected thumbnail."
+    },
+    "show_filename": {
+      "label": "Show file name",
+      "description": "Display the file name under the selected thumbnail."
+    },
+    "thumbnail_width": {
+      "label": "Thumbnail cache width",
+      "description": "Pixel width of generated thumbnails. Requires ImageMagick; without it, full-resolution images are used."
+    },
+    "thumbnail_cache_mb": {
+      "label": "Thumbnail cache size (MB)",
+      "description": "Oldest thumbnails are pruned once the cache exceeds this size."
+    },
+    "glyph": {
+      "label": "Icon",
+      "description": "Icon shown on the bar."
+    }
+  }
+}
