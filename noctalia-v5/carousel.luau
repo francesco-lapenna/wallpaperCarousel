@@ -309,10 +309,18 @@ local function pruneCache()
   if total <= budget then return end
 
   table.sort(files, function(a, b) return a.mtime < b.mtime end)
+  local removed = {}
   for _, file in ipairs(files) do
     if total <= budget then break end
     noctalia.removeFile(file.path)
+    removed[file.path] = true
     total -= file.size
+  end
+
+  -- The runtime outlives a single panel open, so drop any in-memory entry whose
+  -- file we just deleted: otherwise ui.image would be handed a stale path.
+  for source, thumb in pairs(thumbs) do
+    if removed[thumb] then thumbs[source] = nil end
   end
 end
 
