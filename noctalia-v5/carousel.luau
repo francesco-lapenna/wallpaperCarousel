@@ -2,11 +2,10 @@
 -- Wallpaper Carousel — floating wallpaper picker for Noctalia v5.
 --
 -- The strip is a single ui.row, centred by an enclosing row with align="center"
--- and justify="center": the host centres it using whatever the panel's real
--- content area is (after the host's own padding, which isn't something a plugin
--- can read - an earlier version of this file tried to guess it as a pixel
--- constant, which centred correctly only when the guess happened to match, both
--- horizontally and vertically). Out-of-range positions near the ends of a
+-- and justify="center": the host centres it within the panel's real content area,
+-- so nothing here has to know where that area starts (an earlier version tried to
+-- position the strip from a guessed pixel constant, which lined up only when the
+-- guess happened to be right, in either axis). Out-of-range positions near the ends of a
 -- non-wrapping list render as an invisible placeholder the width of a real tile
 -- (see gapNode/tileNode below), so the row's total width - and so the position
 -- of the centred, selected tile within it - stays the same at the edges as in
@@ -37,18 +36,31 @@ local REPEAT_DELAY_MS = 320
 local REPEAT_INTERVAL_MS = 55
 local NEIGHBOUR_DIM = 0.55 -- opacity of the furthest tile; the centre one is opaque
 
--- Panel height is host-owned and fixed at open time (see plugin.toml) - there is
--- no API to read back how much of it the host's own padding actually leaves for
--- our content, so HOST_INSET_MARGIN below is a deliberately generous guess:
--- better to shrink tiles a bit more than needed than to have them clipped.
-local PANEL_HEIGHT = 450
-local HOST_INSET_MARGIN = 56
+-- Panel size is host-owned and fixed at open time (see plugin.toml), and the
+-- panel's background is drawn by the host across that whole surface - a plugin
+-- cannot make it transparent (no manifest key, and the only real control,
+-- [shell.panel] transparency_mode, is shell-wide and unreadable from here). So
+-- the next best thing is to leave as little of it showing as possible: the panel
+-- is sized to the pixels the cards actually occupy, and the tiles are scaled down
+-- to fit rather than allowed to overflow it.
+--
+-- All three numbers below were measured on 5.0.0-beta.7 by rendering a single
+-- oversized ui.box and reading its bounds off a screenshot, not guessed:
+-- the host reserves exactly HOST_INSET px of padding on all four sides, and a
+-- negative padding of that size on the root node reclaims it exactly (verified:
+-- an 1800x450 box then covers an 1800x450 panel edge to edge). CHROME_SLACK is
+-- the only margin left on purpose, so that if a future host changes its padding
+-- the content ends up a hair inside the surface instead of clipped.
+local PANEL_WIDTH = 1122
+local PANEL_HEIGHT = 378
+local HOST_INSET = 14
+local CHROME_SLACK = 2
 -- The search band is reserved whether or not the field is showing, so toggling
 -- it never moves or resizes the thumbnails - it just fills a slot that was
--- already there. Slightly taller than a default ui.input on purpose: the slot
--- must not be the shorter of the two, or the strip would shift down on open.
-local SEARCH_ROW_HEIGHT = 48
-local SEARCH_ROW_GAP = 6
+-- already there. Two px taller than a "sm" ui.input on purpose: the slot must
+-- not be the shorter of the two, or the strip would shift down on open.
+local SEARCH_ROW_HEIGHT = 34
+local SEARCH_ROW_GAP = 4
 
 -- ── Settings ────────────────────────────────────────────────────────────────
 
@@ -87,6 +99,7 @@ local function loadConfig()
     radius = cfgNumber("corner_radius", 12),
     borderWidth = cfgNumber("border_width", 2),
     skew = cfgNumber("card_skew", 18),
+    shadow = cfgNumber("card_shadow", 0),
     showFilename = cfgBool("show_filename", true),
     thumbWidth = cfgNumber("thumbnail_width", 640),
     cacheMb = cfgNumber("thumbnail_cache_mb", 300),
@@ -287,15 +300,30 @@ local function gapPx(scale: number): number
   return -math.floor(cfg.itemHeight * scale * tan * SKEW_OVERLAP + 0.5)
 end
 
--- Pixel geometry of a cached card. The sheared result is outW x outH, matching
--- the aspect of the box it will be drawn in, and it gets there from a narrower
--- cropW x outH crop that the shear widens back out (cropW + outH * tan = outW).
-local function thumbGeometry(): (number, number, number)
+-- Cached-pixel margin the drop shadow needs all around the card. Like the slant,
+-- it is paid for out of the card and not out of the layout: the canvas stays the
+-- size of the box the strip gave it, so switching the shadow on shrinks the
+-- wallpaper slightly instead of moving anything. Skewed cards only - a
+-- rectangular one keeps real ui.* borders and rounding, and rounding the canvas
+-- would clip the shadow that lives in its corners.
+local function shadowMargin(canvasW: number): number
+  if cfg.shadow <= 0 or not isSkewed() then return 0 end
+  local px = math.floor(cfg.shadow * canvasW / math.max(1, cfg.itemWidth) + 0.5)
+  return clamp(px, 2, math.floor(canvasW / 10))
+end
+
+-- Pixel geometry of a cached card: the canvas is outW x outH, matching the aspect
+-- of the box it will be drawn in, and the card itself is that inset by the shadow
+-- margin. The shear widens the crop back out to the card's width
+-- (cropW + cardH * tan = outW - 2 * margin).
+local function thumbGeometry(): (number, number, number, number)
   local outW = math.max(16, math.floor(cfg.thumbWidth))
   local aspect = cfg.itemWidth / math.max(1, cfg.itemHeight)
   local outH = math.max(16, math.floor(outW / aspect + 0.5))
-  local cropW = math.max(16, math.floor(outW - outH * skewTan() + 0.5))
-  return outW, outH, cropW
+  local margin = shadowMargin(outW)
+  local cardH = outH - margin * 2
+  local cropW = math.max(16, math.floor(outW - margin * 2 - cardH * skewTan() + 0.5))
+  return outW, outH, cropW, margin
 end
 
 -- Outline thickness in cached pixels, from the width the card is actually drawn
@@ -311,30 +339,44 @@ local function thumbnailFor(item): string?
   if thumbDir == nil then return nil end
   local info = noctalia.fileInfo(item.path)
   local mtime = info ~= nil and math.floor(info.mtime) or 0
-  local outW, outH = thumbGeometry()
+  local outW, outH, _cropW, margin = thumbGeometry()
   -- Everything baked into the file is part of its name, so changing a setting
   -- just stops the old entry from being looked up (and the cache prune, which
   -- goes by age, clears it out later). Skewed cards need the transparent corners
   -- that only the alpha-capable format has; unskewed ones stay plain JPEG.
-  local shape = if isSkewed() then `s{math.floor(cfg.skew)}b{cardStrokePx()}.webp` else "r.jpg"
+  local shape = if isSkewed()
+    then `s{math.floor(cfg.skew)}b{cardStrokePx()}d{margin}.webp`
+    else "r.jpg"
   return `{thumbDir}/{hashString(item.path)}-{mtime}-{outW}x{outH}-{shape}`
 end
 
 local function thumbCommand(source: string, dest: string): string
-  local outW, outH, cropW = thumbGeometry()
+  local outW, outH, cropW, margin = thumbGeometry()
+  local cardH = outH - margin * 2
   local command = `magick {shellQuote(source .. "[0]")} -auto-orient`
-    .. ` -resize {cropW}x{outH}^ -gravity center -extent {cropW}x{outH}`
+    .. ` -resize {cropW}x{cardH}^ -gravity center -extent {cropW}x{cardH}`
 
   if isSkewed() then
     local stroke = cardStrokePx()
     local inset = stroke / 2
     -- Stroked before the shear, so the rectangle becomes the parallelogram's own
     -- outline rather than a frame around it.
-    local outline = `rectangle {inset},{inset} {cropW - 1 - inset},{outH - 1 - inset}`
+    local outline = `rectangle {inset},{inset} {cropW - 1 - inset},{cardH - 1 - inset}`
     local degrees = string.format("%.4f", math.deg(math.atan(skewTan())))
     command ..= ` -fill none -stroke {shellQuote(CARD_BORDER)} -strokewidth {stroke}`
       .. ` -draw {shellQuote(outline)}`
       .. ` -alpha set -background none -virtual-pixel transparent -shear {degrees}x0 +repage`
+  end
+
+  if margin > 0 then
+    -- Centre the card on the full-size canvas, then lay a blurred black copy of
+    -- its own silhouette underneath. The clone's page is forced back to the canvas
+    -- so the spread cannot grow the result: the file stays exactly outW x outH,
+    -- which is what keeps the layout box unchanged.
+    local sigma = string.format("%.2f", margin / 2)
+    command ..= ` -background none -gravity center -extent {outW}x{outH}`
+      .. ` \\( +clone -background black -shadow 60x{sigma}+0+0 -repage {outW}x{outH}+0+0! \\)`
+      .. ` +swap -background none -flatten`
   end
 
   return command .. ` -quality 82 -strip {shellQuote(dest)}`
@@ -535,49 +577,36 @@ end
 -- Approximate height of the filename label + its gap, reserved only when shown.
 local LABEL_RESERVE = 28
 
--- How tall the strip is allowed to be: the fixed panel height, minus an assumed
--- margin for the host's own content padding and the permanently reserved search
--- band. Panel size can't change at runtime (it's fixed in the manifest), so
--- oversized tiles have to be scaled down rather than overflow it. Deliberately
--- independent of searchOpen: a budget that changed with the search field would
--- resize every tile the moment it appeared.
-local function stripHeightBudget(): number
-  return math.max(60, PANEL_HEIGHT - HOST_INSET_MARGIN - SEARCH_ROW_HEIGHT - SEARCH_ROW_GAP)
+-- What the content actually has to play with. The host's padding is cancelled by
+-- the negative padding on the root node in render(), so the whole surface is
+-- ours bar the deliberate hairline of slack. Panel size can't change at runtime
+-- (it's fixed in the manifest), so oversized tiles have to be scaled down rather
+-- than overflow it - and now that the panel hugs the cards there is no spare
+-- margin left to absorb an overflow.
+local function widthBudget(): number
+  return PANEL_WIDTH - CHROME_SLACK * 2
 end
 
--- Tallest a tile can ever get: the centred, fully enlarged one plus its label.
-local function worstTileHeight(): number
-  return cfg.itemHeight * scaleAt(0) + (cfg.showFilename and LABEL_RESERVE or 0)
+-- Deliberately independent of searchOpen: a budget that changed with the search
+-- field would resize every tile the moment it appeared.
+local function heightBudget(): number
+  return math.max(60, PANEL_HEIGHT - CHROME_SLACK * 2 - SEARCH_ROW_HEIGHT - SEARCH_ROW_GAP)
 end
 
--- Uniform shrink applied to every tile so the tallest one always fits the
--- budget. Scaling width by the same factor keeps tiles from looking stretched
--- or squashed.
-local function heightScale(): number
-  local worst = worstTileHeight()
-  local budget = stripHeightBudget()
-  if worst <= budget then return 1 end
-  return budget / worst
+local function labelReserve(): number
+  return cfg.showFilename and LABEL_RESERVE or 0
 end
 
--- The strip is pinned to the worst case rather than left to size itself to the
--- current tallest tile: that height dips while the selected tile hands the
--- centre over to its neighbour, and a strip that breathed with it would drag
--- the search field above it up and down on every arrow press.
-local function stripHeight(): number
-  return math.min(worstTileHeight(), stripHeightBudget())
-end
-
--- Same reasoning horizontally. The strip's natural width breathes as the tiles
--- resize, and anything centred against it - the search field, which stretches to
--- the width of the tallest, widest child - would jitter sideways by a few pixels
--- on every step. So the row gets a constant width: the widest it can ever be,
--- sampled across the range of centre offsets the animation passes through (the
--- window shifts by one slot at half an index, so ±0.5 covers all of it). Tiles
--- are still centred inside it, so they slide exactly as before.
-local function stripWidth(): number
+-- Width the row of tiles really occupies at a given tile scale, negative gaps
+-- included. Overlapping cards genuinely take up less room, and the host does
+-- honour a negative gap (it is what tucks them into each other), so reserving as
+-- if they did not would leave a slab of bare panel at each end - which is the one
+-- thing this whole layout is trying to avoid.
+--
+-- Sampled across the range of centre offsets the animation passes through: the
+-- window shifts by one slot at half an index, so 0..0.5 covers all of it.
+local function stripSpan(scale: number): number
   local half = halfWindow()
-  local scale = heightScale()
   local widest = 0
   for step = 0, 5 do
     local fraction = step / 10
@@ -587,10 +616,54 @@ local function stripWidth(): number
     end
     widest = math.max(widest, total)
   end
-  -- Never under-reserve: a negative gap (skewed cards tucked into each other) is
-  -- the host's to honour or clamp, and if it clamps, the row still has to be wide
-  -- enough for the tiles it was given.
-  return math.ceil(widest) + half * 2 * math.max(0, gapPx(scale))
+  -- A wide overlap with a steep falloff can in principle add up to less than the
+  -- selected tile on its own; the row is never narrower than that.
+  return math.max(widest + half * 2 * gapPx(scale), cfg.itemWidth * scaleAt(0) * scale)
+end
+
+-- Uniform shrink so the tallest tile the settings allow still fits the budget.
+-- Its label is a fixed reserve, so it comes off the budget instead of being
+-- scaled along with the tile. Scaling width by the same factor keeps tiles from
+-- looking stretched or squashed.
+local function heightScale(): number
+  local room = heightBudget() - labelReserve()
+  local tallest = cfg.itemHeight * scaleAt(0)
+  if tallest <= room then return 1 end
+  return room / tallest
+end
+
+-- stripSpan is not simply proportional to the scale - a rectangular gap is a
+-- constant, and a skewed one rounds to whole pixels - so rather than invert it,
+-- take the proportional guess and then close the gap. Converges geometrically,
+-- and the common case (it already fits) costs one stripSpan call.
+local function widthScale(): number
+  local budget = widthBudget()
+  local scale = 1
+  for _ = 1, 20 do
+    -- Rounded up, because that is the integer stripWidth() will pin the row to.
+    local span = math.ceil(stripSpan(scale))
+    if span <= budget then break end
+    scale *= math.max(0.5, budget / span)
+  end
+  return scale
+end
+
+-- The one factor every tile is drawn at: whichever axis runs out of room first.
+local function tileScale(): number
+  return math.min(heightScale(), widthScale())
+end
+
+-- The strip is pinned to its worst case in both axes rather than left to size
+-- itself to the current tiles: its natural width and height both dip while the
+-- selected tile hands the centre over to its neighbour, and anything centred
+-- against a block that breathed - the search field above it - would drift on
+-- every arrow press. Tiles are still centred inside it, so they slide as before.
+local function stripHeight(): number
+  return cfg.itemHeight * scaleAt(0) * tileScale() + labelReserve()
+end
+
+local function stripWidth(): number
+  return math.ceil(stripSpan(tileScale()))
 end
 
 local function stripNode()
@@ -617,7 +690,7 @@ local function stripNode()
   local span = half
   local wrapping = cfg.mode == "wrap" and count > (span * 2 + 1)
   local centre = math.floor(animPos + 0.5)
-  local scale = heightScale()
+  local scale = tileScale()
 
   -- The row is centred by the host (justify="center" below), so all we need per
   -- slot is its size - no absolute offset math. Distances are continuous in
@@ -671,6 +744,7 @@ local function searchSlotNode()
       value = searchText,
       placeholder = noctalia.tr("search_placeholder"),
       focus = true,
+      controlSize = "sm",
       width = 360,
       onChange = "onSearch",
       onSubmit = "onApply",
@@ -684,7 +758,13 @@ render = function()
   -- confirmed to work in beta.7 (it is what centres the tiles within the strip),
   -- so the search band and the strip go into a column that this row centres as
   -- one block - keeping the field tight against the thumbnails.
-  panel.render(ui.row({ flexGrow = 1, align = "center", justify = "center" }, {
+  --
+  -- The negative padding hands back the padding the host keeps for itself, so the
+  -- content spans the whole surface and the panel can be cut down to the size of
+  -- the cards rather than the size of the cards plus the host's margin. Negative
+  -- values are honoured here the same way a negative gap is (measured: an
+  -- 1800x450 child then covers an 1800x450 panel exactly, edge to edge).
+  panel.render(ui.row({ flexGrow = 1, align = "center", justify = "center", padding = -HOST_INSET }, {
     ui.column({ gap = SEARCH_ROW_GAP, align = "stretch" }, {
       searchSlotNode(),
       stripNode(),

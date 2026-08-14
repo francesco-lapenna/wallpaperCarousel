@@ -93,12 +93,12 @@ collections keep images in nested folders, where a flat scan would find nothing.
 `Apply to focused monitor only` targets just the monitor the carousel was opened on;
 otherwise the wallpaper is applied to every output, like Noctalia's own picker.
 
-The panel itself is a fixed 1800×450 band (clamped down automatically on smaller screens),
-sized to the default tile height plus the search field's band — raising `item_height` or
-`selected_scale` past what fits scales the tiles back down rather than making the band
-taller. `visible_items` is exact, not a suggestion — the strip always renders that many
-tiles, and the panel is wide enough to fit the default 7 without letting any of them run
-past its edge.
+The panel itself is a fixed 1122×378 band, cut down to the pixels the cards actually
+occupy — see [Leaving no panel to see](#leaving-no-panel-to-see). It cannot resize at
+runtime, so raising `item_width`, `item_height`, `selected_scale` or `visible_items` past
+what fits scales every tile down instead of making the panel bigger. `visible_items` is
+exact, not a suggestion: the strip always renders that many tiles, so asking for 15 of them
+in a 1122px panel gets you 15 small ones.
 
 ### Card shape
 
@@ -116,9 +116,41 @@ either way — the wallpaper is just cropped to a narrower slice. `corner_radius
 accent border on the selected card only apply with `card_skew = 0`, which restores plain
 rectangles.
 
+`card_shadow` bakes a soft shadow under each skewed card the same way, paid for out of the
+card so the layout box is untouched. It ships **off**, because the panel background is opaque
+(below) and a dark shadow on a near-black panel is invisible — it only costs the thumbnail
+the pixels the spread is drawn in. Turn it on if you run a translucent panel or a light theme.
+
 The `Ctrl+F` filter field costs no layout: its band above the thumbnails is reserved whether
 or not the field is showing, so toggling it never moves or resizes them. `ui.*` has no
 z-stacking, so this is as close as a plugin can get to drawing the field over the strip.
+
+### Leaving no panel to see
+
+A plugin cannot make its panel transparent. The `[[panel]]` manifest has no key for it, and
+the shell's only real control — `[shell.panel] transparency_mode` (`solid`, the default /
+`soft` / `glass`) — is shell-wide, applying to the launcher and control center too, and is
+neither readable nor writable from a plugin (`noctalia.getSetting` needs `plugin_api >= 26`;
+there is no setter and no IPC command). Content cannot escape the surface either: a panel is
+a fixed-size layer-shell surface, and anything outside it is clipped.
+
+So the panel is instead shrunk until there is almost nothing left to see. Three things get it
+there, all measured on 5.0.0-beta.7 rather than guessed:
+
+- The host keeps **14px of padding** on all four sides. A **negative `padding` on the root
+  node** hands it back — negative values are honoured here, the same way the negative row gap
+  that overlaps the cards is.
+- The strip reserves the width it **really** occupies. Overlapping cards take up less room
+  than the sum of their widths, and an earlier version reserved as if the host might ignore
+  the negative gap; it does not, and that safety margin was 354px of bare panel.
+- Tiles are clamped in **both** axes now, not just vertically, so the panel can be narrow
+  without large settings spilling out of it.
+
+Together: 1800×450 → **1122×378**, less than half the area, with a 3px margin around the
+cards instead of 164px. What is still visible is the background behind the shorter
+neighbouring cards, the notches between the slants, and the filter/filename bands. To get
+actual transparency on top of that, set `transparency_mode` yourself — the panel is on the
+overlay layer, so `glass` shows the windows underneath.
 
 > **Note on focused-monitor detection.** On Noctalia 5.0.0-beta.7 the plugin API cannot
 > report which output has focus: `noctalia.focusedOutputName()` returns `nil`, and
@@ -136,11 +168,10 @@ positioning, so a few things could not be carried over:
 - **No 3D-skewed perspective.** The carousel is a centred filmstrip instead: the selected
   thumbnail is centred and enlarged, neighbours shrink and fade with distance. The cards do
   keep the original's slanted shape, but as pixels rather than as a transform — see below.
-- **No overlay opacity setting.** The panel background is drawn by the host; there is no
-  per-panel manifest key to make it translucent, only a shell-wide
-  `Settings → Appearance → Panels` transparency toggle that applies to every panel, not
-  just this one. The panel is a fixed-height floating band rather than a full-height
-  overlay so it visually reads as one even with an opaque background.
+- **No overlay opacity setting.** The panel background is drawn by the host and a plugin
+  cannot turn it off; the only control is the shell-wide `transparency_mode`. Instead of a
+  full-screen overlay this is a small band sized to the cards, so there is barely any
+  background left to be opaque — see [Leaving no panel to see](#leaving-no-panel-to-see).
 - **No hold-to-expand.** Dropped for now; it is expressible via key press/release timing.
 
 Two things are better than in v4: thumbnails are generated once and cached on disk rather
