@@ -122,11 +122,20 @@ min = 0
 max = 60
 
 [[setting]]
+key = "card_skew"
+type = "int"
+label_key = "settings.card_skew.label"
+description_key = "settings.card_skew.description"
+default = 18
+min = 0
+max = 30
+
+[[setting]]
 key = "border_width"
 type = "int"
 label_key = "settings.border_width.label"
 description_key = "settings.border_width.description"
-default = 3
+default = 2
 min = 0
 max = 20
 

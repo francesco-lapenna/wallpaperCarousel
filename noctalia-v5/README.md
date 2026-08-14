@@ -100,6 +100,22 @@ taller. `visible_items` is exact, not a suggestion — the strip always renders 
 tiles, and the panel is wide enough to fit the default 7 without letting any of them run
 past its edge.
 
+### Card shape
+
+`card_skew` leans the cards into parallelograms like the original carousel's. `ui.*` has no
+transforms, so the shape is baked into each cached thumbnail with ImageMagick's `-shear`,
+along with its hairline outline (`border_width`) — a `ui.*` border is a rectangle, which
+would frame the parallelogram instead of tracing it, and a plugin can't read the shell's
+theme colours anyway, so that outline is a fixed light hairline meant for a dark panel.
+Skewed cards are cached as WebP for the transparent corners, and neighbours overlap by a
+fraction of their own slant so the slanted edges interleave.
+
+The slant is paid for out of the crop, not out of the layout: a card occupies exactly the box
+it would have as a rectangle, so `visible_items` and the panel width mean the same thing
+either way — the wallpaper is just cropped to a narrower slice. `corner_radius` and the
+accent border on the selected card only apply with `card_skew = 0`, which restores plain
+rectangles.
+
 The `Ctrl+F` filter field costs no layout: its band above the thumbnails is reserved whether
 or not the field is showing, so toggling it never moves or resizes them. `ui.*` has no
 z-stacking, so this is as close as a plugin can get to drawing the field over the strip.
@@ -118,7 +134,8 @@ Noctalia v5's declarative `ui.*` API has no transforms, no z-stacking and no abs
 positioning, so a few things could not be carried over:
 
 - **No 3D-skewed perspective.** The carousel is a centred filmstrip instead: the selected
-  thumbnail is centred and enlarged, neighbours shrink and fade with distance.
+  thumbnail is centred and enlarged, neighbours shrink and fade with distance. The cards do
+  keep the original's slanted shape, but as pixels rather than as a transform — see below.
 - **No overlay opacity setting.** The panel background is drawn by the host; there is no
   per-panel manifest key to make it translucent, only a shell-wide
   `Settings → Appearance → Panels` transparency toggle that applies to every panel, not

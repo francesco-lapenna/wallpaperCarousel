@@ -58,11 +58,15 @@
     },
     "corner_radius": {
       "label": "Corner radius",
-      "description": "Rounding applied to thumbnails."
+      "description": "Rounding applied to thumbnails. Ignored while cards are skewed."
+    },
+    "card_skew": {
+      "label": "Card skew (degrees)",
+      "description": "Lean the cards into parallelograms, like the original carousel. 0 draws plain rectangles instead."
     },
     "border_width": {
-      "label": "Selection border width",
-      "description": "Thickness of the accent border around the selected thumbnail."
+      "label": "Card border width",
+      "description": "Thickness of the outline around each card. Skewed cards get a light hairline; rectangular ones get the accent colour on the selected card only."
     },
     "show_filename": {
       "label": "Show file name",

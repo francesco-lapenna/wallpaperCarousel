@@ -25,7 +25,14 @@ local MAX_DEPTH = 6
 local MAX_FILES = 5000
 local THUMB_CONCURRENCY = 3
 local THUMB_TIMEOUT_MS = 20000
-local GAP = 16
+local GAP = 16 -- between rectangular cards; skewed ones overlap, see gapPx()
+local SKEW_OVERLAP = 0.7 -- of a skewed card's slant, tucked under its neighbour
+-- Baked into every skewed card as its outline (see thumbCommand): ui.* borders
+-- are rectangles, which would frame the parallelogram instead of tracing it, and
+-- the shell's theme colours aren't readable from a plugin - so this is a fixed
+-- light hairline, which is what the shape is meant to look like against a dark
+-- panel. card_skew = 0 goes back to real, theme-coloured ui.* borders.
+local CARD_BORDER = "#ffffffb8"
 local REPEAT_DELAY_MS = 320
 local REPEAT_INTERVAL_MS = 55
 local NEIGHBOUR_DIM = 0.55 -- opacity of the furthest tile; the centre one is opaque
@@ -70,15 +77,16 @@ local function loadConfig()
     recursive = cfgBool("recursive", true),
     perOutput = cfgBool("per_output", false),
     mode = cfgString("carousel_mode", "wrap"),
-    visibleItems = cfgNumber("visible_items", 9),
+    visibleItems = cfgNumber("visible_items", 7),
     animate = cfgBool("animate", true),
     animationMs = cfgNumber("animation_ms", 220),
     itemWidth = cfgNumber("item_width", 300),
-    itemHeight = cfgNumber("item_height", 420),
+    itemHeight = cfgNumber("item_height", 260),
     selectedScale = cfgNumber("selected_scale", 118),
     falloff = cfgNumber("neighbor_falloff", 78),
     radius = cfgNumber("corner_radius", 12),
-    borderWidth = cfgNumber("border_width", 3),
+    borderWidth = cfgNumber("border_width", 2),
+    skew = cfgNumber("card_skew", 18),
     showFilename = cfgBool("show_filename", true),
     thumbWidth = cfgNumber("thumbnail_width", 640),
     cacheMb = cfgNumber("thumbnail_cache_mb", 300),
@@ -249,13 +257,87 @@ local function loadItems()
   animPos = 1
 end
 
+-- ── Card shape ──────────────────────────────────────────────────────────────
+
+-- The slanted card is baked into the thumbnail by ImageMagick's -shear: ui.* has
+-- no transforms, so the shape can only arrive as pixels. It costs the layout
+-- nothing - the card keeps exactly the box the strip gave it, and the slant is
+-- paid for out of the crop - so the shape can change without moving anything.
+local function skewTan(): number
+  if cfg.skew <= 0 then return 0 end
+  local aspect = cfg.itemWidth / cfg.itemHeight
+  -- Past this the slant would eat the whole crop: extreme settings stop getting
+  -- more slanted instead of producing a sliver of wallpaper.
+  return math.min(math.tan(math.rad(cfg.skew)), aspect * 0.7)
+end
+
+local function isSkewed(): boolean
+  return skewTan() > 0
+end
+
+-- Skewed cards are tucked into each other rather than spaced apart, so their
+-- slanted edges interleave the way the original carousel's perspective made them
+-- (the host does honour a negative row gap - verified on beta.7). The overlap is
+-- a fraction of the card's own slant, so it follows card_skew and the tile size
+-- instead of being a magic pixel count. `scale` is the strip's own shrink factor,
+-- so an overlap stays proportional even when tiles are clamped down to fit.
+local function gapPx(scale: number): number
+  local tan = skewTan()
+  if tan <= 0 then return GAP end
+  return -math.floor(cfg.itemHeight * scale * tan * SKEW_OVERLAP + 0.5)
+end
+
+-- Pixel geometry of a cached card. The sheared result is outW x outH, matching
+-- the aspect of the box it will be drawn in, and it gets there from a narrower
+-- cropW x outH crop that the shear widens back out (cropW + outH * tan = outW).
+local function thumbGeometry(): (number, number, number)
+  local outW = math.max(16, math.floor(cfg.thumbWidth))
+  local aspect = cfg.itemWidth / math.max(1, cfg.itemHeight)
+  local outH = math.max(16, math.floor(outW / aspect + 0.5))
+  local cropW = math.max(16, math.floor(outW - outH * skewTan() + 0.5))
+  return outW, outH, cropW
+end
+
+-- Outline thickness in cached pixels, from the width the card is actually drawn
+-- at, so the hairline stays a hairline whatever thumbnail_width is set to.
+local function cardStrokePx(): number
+  local outW = thumbGeometry()
+  return math.max(1, math.floor(cfg.borderWidth * outW / math.max(1, cfg.itemWidth) + 0.5))
+end
+
 -- ── Thumbnails ──────────────────────────────────────────────────────────────
 
 local function thumbnailFor(item): string?
   if thumbDir == nil then return nil end
   local info = noctalia.fileInfo(item.path)
   local mtime = info ~= nil and math.floor(info.mtime) or 0
-  return `{thumbDir}/{hashString(item.path)}-{mtime}-{math.floor(cfg.thumbWidth)}.jpg`
+  local outW, outH = thumbGeometry()
+  -- Everything baked into the file is part of its name, so changing a setting
+  -- just stops the old entry from being looked up (and the cache prune, which
+  -- goes by age, clears it out later). Skewed cards need the transparent corners
+  -- that only the alpha-capable format has; unskewed ones stay plain JPEG.
+  local shape = if isSkewed() then `s{math.floor(cfg.skew)}b{cardStrokePx()}.webp` else "r.jpg"
+  return `{thumbDir}/{hashString(item.path)}-{mtime}-{outW}x{outH}-{shape}`
+end
+
+local function thumbCommand(source: string, dest: string): string
+  local outW, outH, cropW = thumbGeometry()
+  local command = `magick {shellQuote(source .. "[0]")} -auto-orient`
+    .. ` -resize {cropW}x{outH}^ -gravity center -extent {cropW}x{outH}`
+
+  if isSkewed() then
+    local stroke = cardStrokePx()
+    local inset = stroke / 2
+    -- Stroked before the shear, so the rectangle becomes the parallelogram's own
+    -- outline rather than a frame around it.
+    local outline = `rectangle {inset},{inset} {cropW - 1 - inset},{outH - 1 - inset}`
+    local degrees = string.format("%.4f", math.deg(math.atan(skewTan())))
+    command ..= ` -fill none -stroke {shellQuote(CARD_BORDER)} -strokewidth {stroke}`
+      .. ` -draw {shellQuote(outline)}`
+      .. ` -alpha set -background none -virtual-pixel transparent -shear {degrees}x0 +repage`
+  end
+
+  return command .. ` -quality 82 -strip {shellQuote(dest)}`
 end
 
 local function pumpThumbQueue()
@@ -270,9 +352,7 @@ local function pumpThumbQueue()
       else
         thumbPending[item.path] = true
         thumbActive += 1
-        local command = `magick {shellQuote(item.path .. "[0]")} -auto-orient`
-          .. ` -thumbnail {math.floor(cfg.thumbWidth)}x -quality 82 -strip {shellQuote(dest)}`
-        noctalia.runAsync(command, function(_result)
+        noctalia.runAsync(thumbCommand(item.path, dest), function(_result)
           thumbActive -= 1
           thumbPending[item.path] = nil
           if noctalia.fileExists(dest) then
@@ -401,6 +481,15 @@ local function tileNode(item, index: number?, width: number, height: number, isS
   -- strip slides, instead of rebuilding whatever lands in each slot. Paths inside a
   -- window are always distinct: wrapping is only enabled when the list is longer
   -- than the window.
+  -- A skewed card carries its own shape and outline in its pixels, so it gets
+  -- neither a rounded clip nor a ui.* border: both are rectangles, and either
+  -- would cut straight across the parallelogram. Its cached aspect matches the
+  -- box exactly, so "contain" only places it - nothing is cropped or letterboxed.
+  local skew = isSkewed()
+  local radius = skew and 0 or cfg.radius
+  local borderRole = if skew then nil elseif isSelected then "primary" else "outline"
+  local borderWidth = (not skew and isSelected) and cfg.borderWidth or 0
+
   local frame
   if thumb ~= nil then
     frame = ui.image({
@@ -408,10 +497,10 @@ local function tileNode(item, index: number?, width: number, height: number, isS
       path = thumb,
       width = width,
       height = height,
-      fit = "cover",
-      radius = cfg.radius,
-      border = isSelected and "primary" or "outline",
-      borderWidth = isSelected and cfg.borderWidth or 0,
+      fit = skew and "contain" or "cover",
+      radius = radius,
+      border = borderRole,
+      borderWidth = borderWidth,
       opacity = opacity,
       onClick = onClick,
     })
@@ -421,9 +510,9 @@ local function tileNode(item, index: number?, width: number, height: number, isS
       width = width,
       height = height,
       fill = "surface_variant",
-      radius = cfg.radius,
-      border = isSelected and "primary" or "outline",
-      borderWidth = isSelected and cfg.borderWidth or 0,
+      radius = radius,
+      border = borderRole,
+      borderWidth = borderWidth,
       opacity = opacity,
       onClick = onClick,
     })
@@ -498,7 +587,10 @@ local function stripWidth(): number
     end
     widest = math.max(widest, total)
   end
-  return math.ceil(widest) + half * 2 * GAP
+  -- Never under-reserve: a negative gap (skewed cards tucked into each other) is
+  -- the host's to honour or clamp, and if it clamps, the row still has to be wide
+  -- enough for the tiles it was given.
+  return math.ceil(widest) + half * 2 * math.max(0, gapPx(scale))
 end
 
 local function stripNode()
@@ -560,7 +652,7 @@ local function stripNode()
     height = stripHeight(),
     align = "center",
     justify = "center",
-    gap = GAP,
+    gap = gapPx(scale),
   }, children)
 end
 
