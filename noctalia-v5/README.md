@@ -93,11 +93,16 @@ collections keep images in nested folders, where a flat scan would find nothing.
 `Apply to focused monitor only` targets just the monitor the carousel was opened on;
 otherwise the wallpaper is applied to every output, like Noctalia's own picker.
 
-The panel itself is a fixed 1800×780 band (clamped down automatically on smaller screens);
-`item_height` and `selected_scale` are capped in the manifest so no combination of settings
-can make a tile taller than the band. `visible_items` is exact, not a suggestion — the strip
-always renders that many tiles, and the panel is wide enough to fit the default 7 without
-letting any of them run past its edge.
+The panel itself is a fixed 1800×450 band (clamped down automatically on smaller screens),
+sized to the default tile height plus the search field's band — raising `item_height` or
+`selected_scale` past what fits scales the tiles back down rather than making the band
+taller. `visible_items` is exact, not a suggestion — the strip always renders that many
+tiles, and the panel is wide enough to fit the default 7 without letting any of them run
+past its edge.
+
+The `Ctrl+F` filter field costs no layout: its band above the thumbnails is reserved whether
+or not the field is showing, so toggling it never moves or resizes them. `ui.*` has no
+z-stacking, so this is as close as a plugin can get to drawing the field over the strip.
 
 > **Note on focused-monitor detection.** On Noctalia 5.0.0-beta.7 the plugin API cannot
 > report which output has focus: `noctalia.focusedOutputName()` returns `nil`, and

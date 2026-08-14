@@ -1,11 +1,12 @@
 --!nonstrict
 -- Wallpaper Carousel — floating wallpaper picker for Noctalia v5.
 --
--- The strip is a single ui.row with justify="center": the host centres it using
--- whatever width the panel actually has (its exact content area, after the
--- host's own padding, isn't something a plugin can read - an earlier version of
--- this file tried to guess it as a pixel constant, which centred correctly only
--- when the guess happened to match). Out-of-range positions near the ends of a
+-- The strip is a single ui.row, centred by an enclosing row with align="center"
+-- and justify="center": the host centres it using whatever the panel's real
+-- content area is (after the host's own padding, which isn't something a plugin
+-- can read - an earlier version of this file tried to guess it as a pixel
+-- constant, which centred correctly only when the guess happened to match, both
+-- horizontally and vertically). Out-of-range positions near the ends of a
 -- non-wrapping list render as an invisible placeholder the width of a real tile
 -- (see gapNode/tileNode below), so the row's total width - and so the position
 -- of the centred, selected tile within it - stays the same at the edges as in
@@ -33,9 +34,13 @@ local NEIGHBOUR_DIM = 0.55 -- opacity of the furthest tile; the centre one is op
 -- no API to read back how much of it the host's own padding actually leaves for
 -- our content, so HOST_INSET_MARGIN below is a deliberately generous guess:
 -- better to shrink tiles a bit more than needed than to have them clipped.
-local PANEL_HEIGHT = 780
+local PANEL_HEIGHT = 450
 local HOST_INSET_MARGIN = 56
-local SEARCH_ROW_HEIGHT = 40 -- approximate height of a default-size ui.input
+-- The search band is reserved whether or not the field is showing, so toggling
+-- it never moves or resizes the thumbnails - it just fills a slot that was
+-- already there. Slightly taller than a default ui.input on purpose: the slot
+-- must not be the shorter of the two, or the strip would shift down on open.
+local SEARCH_ROW_HEIGHT = 48
 local SEARCH_ROW_GAP = 6
 
 -- ── Settings ────────────────────────────────────────────────────────────────
@@ -441,24 +446,59 @@ end
 -- Approximate height of the filename label + its gap, reserved only when shown.
 local LABEL_RESERVE = 28
 
--- How tall the strip is allowed to be right now: the fixed panel height, minus
--- an assumed margin for the host's own content padding and the search row when
--- it's open. Panel size can't change at runtime (it's fixed in the manifest),
--- so when search borrows some of that height the strip must shrink to fit
--- instead of overflowing the panel.
+-- How tall the strip is allowed to be: the fixed panel height, minus an assumed
+-- margin for the host's own content padding and the permanently reserved search
+-- band. Panel size can't change at runtime (it's fixed in the manifest), so
+-- oversized tiles have to be scaled down rather than overflow it. Deliberately
+-- independent of searchOpen: a budget that changed with the search field would
+-- resize every tile the moment it appeared.
 local function stripHeightBudget(): number
-  local reserved = searchOpen and (SEARCH_ROW_HEIGHT + SEARCH_ROW_GAP) or 0
-  return math.max(60, PANEL_HEIGHT - HOST_INSET_MARGIN - reserved)
+  return math.max(60, PANEL_HEIGHT - HOST_INSET_MARGIN - SEARCH_ROW_HEIGHT - SEARCH_ROW_GAP)
 end
 
--- Uniform shrink applied to every tile so the tallest one (the centred, enlarged
--- tile plus its label) always fits the current budget. Scaling width by the same
--- factor keeps tiles from looking stretched or squashed.
+-- Tallest a tile can ever get: the centred, fully enlarged one plus its label.
+local function worstTileHeight(): number
+  return cfg.itemHeight * scaleAt(0) + (cfg.showFilename and LABEL_RESERVE or 0)
+end
+
+-- Uniform shrink applied to every tile so the tallest one always fits the
+-- budget. Scaling width by the same factor keeps tiles from looking stretched
+-- or squashed.
 local function heightScale(): number
-  local worst = cfg.itemHeight * scaleAt(0) + (cfg.showFilename and LABEL_RESERVE or 0)
+  local worst = worstTileHeight()
   local budget = stripHeightBudget()
   if worst <= budget then return 1 end
   return budget / worst
+end
+
+-- The strip is pinned to the worst case rather than left to size itself to the
+-- current tallest tile: that height dips while the selected tile hands the
+-- centre over to its neighbour, and a strip that breathed with it would drag
+-- the search field above it up and down on every arrow press.
+local function stripHeight(): number
+  return math.min(worstTileHeight(), stripHeightBudget())
+end
+
+-- Same reasoning horizontally. The strip's natural width breathes as the tiles
+-- resize, and anything centred against it - the search field, which stretches to
+-- the width of the tallest, widest child - would jitter sideways by a few pixels
+-- on every step. So the row gets a constant width: the widest it can ever be,
+-- sampled across the range of centre offsets the animation passes through (the
+-- window shifts by one slot at half an index, so ±0.5 covers all of it). Tiles
+-- are still centred inside it, so they slide exactly as before.
+local function stripWidth(): number
+  local half = halfWindow()
+  local scale = heightScale()
+  local widest = 0
+  for step = 0, 5 do
+    local fraction = step / 10
+    local total = 0
+    for offset = -half, half do
+      total += cfg.itemWidth * scaleAt(offset - fraction) * scale
+    end
+    widest = math.max(widest, total)
+  end
+  return math.ceil(widest) + half * 2 * GAP
 end
 
 local function stripNode()
@@ -472,7 +512,7 @@ local function stripNode()
     else
       text = noctalia.tr("empty")
     end
-    return ui.row({ flexGrow = 1, align = "center", justify = "center" }, {
+    return ui.row({ height = stripHeight(), align = "center", justify = "center" }, {
       ui.label({ text = text, color = "on_surface_variant", textAlign = "center" }),
     })
   end
@@ -511,16 +551,30 @@ local function stripNode()
     ))
   end
 
-  return ui.row({ flexGrow = 1, align = "center", justify = "center", gap = GAP }, children)
+  -- Fixed size, no flexGrow: exactly big enough for the largest tiles the
+  -- settings allow and never any bigger, so the wrapper in render() centres a
+  -- block of constant geometry - the tiles stay put and the search field above
+  -- them can't drift in either direction while the carousel animates.
+  return ui.row({
+    width = stripWidth(),
+    height = stripHeight(),
+    align = "center",
+    justify = "center",
+    gap = GAP,
+  }, children)
 end
 
--- ui.* has no z-stacking, so the search field can't literally sit on top of the
--- thumbnails - it takes a thin row above them instead, present only while open,
--- and the strip yields the height for it (see stripHeightBudget/heightScale).
-local function searchRowNode()
-  if not searchOpen then return nil end
-  return ui.row({ justify = "center" }, {
-    ui.input({
+-- ui.* has no z-stacking, so the search field can't literally be drawn on top of
+-- the thumbnails. The next best thing, and what this does, is make its presence
+-- cost nothing: the band above the strip is always reserved at exactly
+-- SEARCH_ROW_HEIGHT, empty when the field is hidden, so opening it fills a gap
+-- that was already there rather than pushing anything. The invisible box is what
+-- pins that height in both states - a row containing only the input would be as
+-- tall as the input, and the strip would jump by the difference.
+local function searchSlotNode()
+  local children = { ui.box({ width = 1, height = SEARCH_ROW_HEIGHT }) }
+  if searchOpen then
+    table.insert(children, ui.input({
       key = "search",
       value = searchText,
       placeholder = noctalia.tr("search_placeholder"),
@@ -528,18 +582,22 @@ local function searchRowNode()
       width = 360,
       onChange = "onSearch",
       onSubmit = "onApply",
-    }),
-  })
+    }))
+  end
+  return ui.row({ height = SEARCH_ROW_HEIGHT, align = "center", justify = "center" }, children)
 end
 
 render = function()
-  local children = {}
-  local search = searchRowNode()
-  if search ~= nil then table.insert(children, search) end
-  table.insert(children, stripNode())
-  -- The only two possible children are the search row and the strip, so this
-  -- gap is purely the space between them - kept tight on purpose.
-  panel.render(ui.column({ flexGrow = 1, gap = SEARCH_ROW_GAP, align = "stretch" }, children))
+  -- align="center" on a full-height row is the only vertical centring primitive
+  -- confirmed to work in beta.7 (it is what centres the tiles within the strip),
+  -- so the search band and the strip go into a column that this row centres as
+  -- one block - keeping the field tight against the thumbnails.
+  panel.render(ui.row({ flexGrow = 1, align = "center", justify = "center" }, {
+    ui.column({ gap = SEARCH_ROW_GAP, align = "stretch" }, {
+      searchSlotNode(),
+      stripNode(),
+    }),
+  }))
 end
 
 -- ── Thumbnail scheduling ────────────────────────────────────────────────────
